@@ -1,24 +1,24 @@
 html {
-  font-size: 14px;
+    font-size: 14px;
 }
 
 @media (min-width: 768px) {
-  html {
-    font-size: 16px;
-  }
+    html {
+        font-size: 16px;
+    }
 }
 
 .btn:focus, .btn:active:focus, .btn-link.nav-link:focus, .form-control:focus, .form-check-input:focus {
-  box-shadow: 0 0 0 0.1rem white, 0 0 0 0.25rem #258cfb;
+    box-shadow: 0 0 0 0.1rem white, 0 0 0 0.25rem #258cfb;
 }
 
 html {
-  position: relative;
-  min-height: 100%;
+    position: relative;
+    min-height: 100%;
 }
 
 body {
-  margin-bottom: 60px;
+    margin-bottom: 60px;
 }
 /* Custom style Facebook feed */
 body {
@@ -35,3 +35,95 @@ body {
     .btn-ghost:hover {
         background-color: #e4e6eb;
     }
+/* === LỘ TRÌNH & HOẠT ĐỘNG CHI TIẾT === */
+.event-timeline-card {
+    background: #ffffff;
+    border-radius: 16px;
+    padding: 28px 32px;
+    box-shadow: 0 4px 20px rgba(15, 23, 42, 0.05);
+    border: 1px solid #f1f5f9;
+}
+
+.timeline-header-bar {
+    width: 5px;
+    height: 24px;
+    background-color: #0b49c1;
+    border-radius: 4px;
+    display: inline-block;
+}
+
+.timeline-wrapper {
+    position: relative;
+    padding-left: 32px;
+    margin-top: 24px;
+}
+
+    .timeline-wrapper::before {
+        content: "";
+        position: absolute;
+        left: 9px;
+        top: 8px;
+        bottom: 12px;
+        width: 2px;
+        background-color: #e2e8f0;
+    }
+
+.timeline-item {
+    position: relative;
+    padding-bottom: 28px;
+}
+
+    .timeline-item:last-child {
+        padding-bottom: 4px;
+    }
+
+.timeline-dot {
+    position: absolute;
+    left: -30px;
+    top: 4px;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    z-index: 1;
+}
+
+.theme-blue .timeline-dot {
+    background-color: #0b49c1;
+    box-shadow: 0 0 0 5px rgba(11, 73, 193, 0.16);
+}
+
+.theme-blue .timeline-time {
+    color: #0b49c1;
+}
+
+.theme-green .timeline-dot {
+    background-color: #007a5a;
+    box-shadow: 0 0 0 5px rgba(0, 122, 90, 0.16);
+}
+
+.theme-green .timeline-time {
+    color: #007a5a;
+}
+
+.theme-amber .timeline-dot {
+    background-color: #8a4b08;
+    box-shadow: 0 0 0 5px rgba(138, 75, 8, 0.16);
+}
+
+.theme-amber .timeline-time {
+    color: #8a4b08;
+}
+
+.timeline-time {
+    font-size: 0.85rem;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.timeline-desc {
+    color: #475569;
+    font-size: 0.93rem;
+    line-height: 1.55;
+    margin-top: 6px;
+    margin-bottom: 0;
+}

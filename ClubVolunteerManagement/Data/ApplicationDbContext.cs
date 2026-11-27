@@ -6,14 +6,17 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ClubVolunteerManagement.Data;
 
+
 public class ApplicationDbContext
     : IdentityDbContext<ApplicationUser>
+
 {
     public ApplicationDbContext(
         DbContextOptions<ApplicationDbContext> options)
         : base(options)
     {
     }
+
     public DbSet<Post> Posts { get; set; }
 
     public DbSet<Club> Clubs => Set<Club>();
@@ -35,8 +38,10 @@ public class ApplicationDbContext
     public DbSet<VolunteerHour> VolunteerHours
         => Set<VolunteerHour>();
 
+    public DbSet<EventTimeline> EventTimelines { get; set; }
     public DbSet<Certificate> Certificates
         => Set<Certificate>();
+
 
     protected override void OnModelCreating(
         ModelBuilder builder)
