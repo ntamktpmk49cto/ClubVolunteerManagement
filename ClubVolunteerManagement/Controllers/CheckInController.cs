@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using QRCoder;
+using ClosedXML.Excel;
 
 namespace ClubVolunteerManagement.Controllers;
 
@@ -23,37 +24,30 @@ public class CheckInController : Controller
     }
 
     // 1. TẠO PHIÊN ĐIỂM DANH (Admin hoặc Ban chủ nhiệm CLB)
-
     [Authorize(Roles = "Admin,ClubManager")]
     [HttpPost]
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> CreateSession(int eventId)
     {
-
-        // Kiểm tra quyền (Ban chủ nhiệm hoặc Admin)
         if (!await AuthorizationHelper.CanManageEventAsync(_context, User, eventId))
             return Forbid();
 
         var eventItem = await _context.Events
             .FirstOrDefaultAsync(e => e.Id == eventId);
 
-
         if (eventItem == null)
             return NotFound("Không tìm thấy sự kiện.");
 
-        // Kiểm tra quyền Admin hoặc Manager của đúng CLB
         if (!await AuthorizationHelper.CanManageEventAsync(_context, User, eventId))
         {
             return Forbid();
         }
 
-        // Chỉ cho phép mở điểm danh với sự kiện đã được công bố hoặc đang diễn ra
         if (eventItem.Status != EventStatus.Published && eventItem.Status != EventStatus.InProgress)
         {
             TempData["Error"] = "Chỉ có thể tạo phiên điểm danh cho sự kiện đã công bố hoặc đang diễn ra.";
             return RedirectToAction("Details", "Events", new { id = eventId });
         }
-
 
         var now = DateTime.UtcNow;
 
@@ -63,8 +57,6 @@ public class CheckInController : Controller
             return RedirectToAction("Details", "Events", new { id = eventId });
         }
 
-        // Kiểm tra phiên điểm danh đang mở
-
         var existingSession = await _context.CheckInSessions
             .FirstOrDefaultAsync(s =>
                 s.EventId == eventId &&
@@ -73,7 +65,6 @@ public class CheckInController : Controller
 
         if (existingSession != null)
         {
-            // Nếu phiên hiện tại còn hợp lệ, hiển thị lại QR
             if (existingSession.TokenExpiresAtUtc.HasValue &&
                 existingSession.TokenExpiresAtUtc.Value > now &&
                 !string.IsNullOrWhiteSpace(existingSession.RawToken))
@@ -81,12 +72,10 @@ public class CheckInController : Controller
                 return RedirectToAction(nameof(ViewQr), new { eventId });
             }
 
-            // Phiên cũ hết hạn thì đóng lại
             existingSession.IsOpen = false;
             existingSession.ClosedAtUtc = now;
         }
 
-        // Sinh token ngẫu nhiên
         var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
 
         var session = new CheckInSession
@@ -232,7 +221,6 @@ public class CheckInController : Controller
             return BadRequest("Bạn chưa được duyệt đăng ký tham gia sự kiện này.");
         }
 
-
         var alreadyCheckedIn = await _context.Attendances
             .AnyAsync(a => a.EventId == eventId && a.UserId == userId);
 
@@ -252,7 +240,6 @@ public class CheckInController : Controller
 
         _context.Attendances.Add(attendance);
         await _context.SaveChangesAsync();
-
 
         var hours = session.Event.VolunteerHours;
         if (hours > 0 && session.Event.Type == EventType.Volunteer)
@@ -276,6 +263,7 @@ public class CheckInController : Controller
         return RedirectToAction("Details", "Events", new { id = eventId });
     }
 
+    // 6. ĐÓNG PHIÊN ĐIỂM DANH
     [Authorize(Roles = "Admin,ClubManager")]
     [HttpPost]
     [ValidateAntiForgeryToken]
@@ -308,40 +296,161 @@ public class CheckInController : Controller
         return RedirectToAction("Details", "Events", new { id = session.EventId });
     }
 
-
-    // 7. XEM DANH SÁCH ĐIỂM DANH
+    // 7. XEM DANH SÁCH ĐIỂM DANH & XUẤT EXCEL
     [HttpGet]
-    public async Task<IActionResult> AttendanceList(int eventId)
+    public async Task<IActionResult> AttendanceList(int eventId, string? status, string? searchString)
     {
-        // Kiểm tra quyền (chỉ Admin hoặc Ban chủ nhiệm mới được xem)
         if (!await AuthorizationHelper.CanManageEventAsync(_context, User, eventId))
             return Forbid();
 
-        var eventItem = await _context.Events.FirstOrDefaultAsync(e => e.Id == eventId);
-        if (eventItem == null)
+        var viewModel = await BuildEventAttendanceViewModelAsync(eventId);
+        if (viewModel == null)
             return NotFound("Không tìm thấy sự kiện.");
 
-        // Lấy danh sách sinh viên ĐÃ ĐƯỢC DUYỆT tham gia sự kiện này
+        // Lọc theo trạng thái điểm danh
+        if (status == "checked")
+        {
+            viewModel.Students = viewModel.Students.Where(s => s.IsCheckedIn).ToList();
+        }
+        else if (status == "unchecked")
+        {
+            viewModel.Students = viewModel.Students.Where(s => !s.IsCheckedIn).ToList();
+        }
+
+        // Lọc theo từ khóa (MSSV, Họ tên, Gmail)
+        if (!string.IsNullOrWhiteSpace(searchString))
+        {
+            var keyword = searchString.Trim().ToLower();
+            viewModel.Students = viewModel.Students.Where(s =>
+                s.StudentCode.ToLower().Contains(keyword) ||
+                s.FullName.ToLower().Contains(keyword) ||
+                s.Email.ToLower().Contains(keyword)
+            ).ToList();
+        }
+
+        ViewBag.CurrentStatus = status ?? "all";
+        ViewBag.CurrentSearch = searchString;
+
+        return View(viewModel);
+    }
+
+    [HttpGet]
+    public async Task<IActionResult> ExportAttendanceExcel(int eventId, string? status, string? searchString)
+    {
+        if (!await AuthorizationHelper.CanManageEventAsync(_context, User, eventId))
+            return Forbid();
+
+        var viewModel = await BuildEventAttendanceViewModelAsync(eventId);
+        if (viewModel == null)
+            return NotFound("Không tìm thấy sự kiện.");
+
+        var students = viewModel.Students.AsEnumerable();
+
+        if (status == "checked")
+            students = students.Where(s => s.IsCheckedIn);
+        else if (status == "unchecked")
+            students = students.Where(s => !s.IsCheckedIn);
+
+        if (!string.IsNullOrWhiteSpace(searchString))
+        {
+            var keyword = searchString.Trim().ToLower();
+            students = students.Where(s =>
+                s.StudentCode.ToLower().Contains(keyword) ||
+                s.FullName.ToLower().Contains(keyword) ||
+                s.Email.ToLower().Contains(keyword)
+            );
+        }
+
+        var exportList = students.ToList();
+
+        using var workbook = new XLWorkbook();
+        var ws = workbook.Worksheets.Add("DanhSachDiemDanh");
+
+        ws.Cell(1, 1).Value = $"DANH SÁCH ĐIỂM DANH SỰ KIỆN: {viewModel.EventTitle.ToUpper()}";
+        ws.Range("A1:E1").Merge();
+        ws.Cell(1, 1).Style.Font.Bold = true;
+        ws.Cell(1, 1).Style.Font.FontSize = 14;
+        ws.Cell(1, 1).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+
+        string filterLabel = status switch
+        {
+            "checked" => "Đã điểm danh",
+            "unchecked" => "Chưa điểm danh",
+            _ => "Tất cả sinh viên"
+        };
+        ws.Cell(2, 1).Value = $"Bộ lọc: {filterLabel} | Tổng số xuất: {exportList.Count}/{viewModel.TotalRegistered} sinh viên";
+        ws.Range("A2:E2").Merge();
+        ws.Cell(2, 1).Style.Font.Italic = true;
+        ws.Cell(2, 1).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+
+        string[] headers = { "STT", "Mã số SV", "Họ và tên", "Gmail", "Trạng thái" };
+        for (int i = 0; i < headers.Length; i++)
+        {
+            var cell = ws.Cell(4, i + 1);
+            cell.Value = headers[i];
+            cell.Style.Font.Bold = true;
+            cell.Style.Font.FontColor = XLColor.White;
+            cell.Style.Fill.BackgroundColor = XLColor.FromHtml("#0d6efd");
+            cell.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+        }
+
+        int row = 5;
+        for (int i = 0; i < exportList.Count; i++)
+        {
+            var sv = exportList[i];
+            ws.Cell(row, 1).Value = i + 1;
+            ws.Cell(row, 1).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+            ws.Cell(row, 2).Value = sv.StudentCode;
+            ws.Cell(row, 3).Value = sv.FullName;
+            ws.Cell(row, 4).Value = sv.Email;
+            ws.Cell(row, 5).Value = sv.IsCheckedIn ? "Đã điểm danh" : "Chưa điểm danh";
+            ws.Cell(row, 5).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+            ws.Cell(row, 5).Style.Font.FontColor = sv.IsCheckedIn
+                ? XLColor.FromHtml("#198754")
+                : XLColor.FromHtml("#dc3545");
+            row++;
+        }
+
+        var dataRange = ws.Range(4, 1, Math.Max(4, row - 1), 5);
+        dataRange.Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
+        dataRange.Style.Border.InsideBorder = XLBorderStyleValues.Thin;
+        ws.Columns().AdjustToContents();
+
+        using var stream = new MemoryStream();
+        workbook.SaveAs(stream);
+        var fileName = $"DiemDanh_SuKien_{eventId}_{DateTime.Now:yyyyMMdd_HHmm}.xlsx";
+
+        return File(
+            stream.ToArray(),
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            fileName);
+    }
+
+    private async Task<EventAttendanceViewModel?> BuildEventAttendanceViewModelAsync(int eventId)
+    {
+        var eventItem = await _context.Events.FirstOrDefaultAsync(e => e.Id == eventId);
+        if (eventItem == null)
+            return null;
+
         var registrations = await _context.EventRegistrations
             .Include(r => r.User)
             .Where(r => r.EventId == eventId && r.Status == RegistrationStatus.Confirmed)
             .ToListAsync();
 
-        // Lấy danh sách những người ĐÃ ĐIỂM DANH
-        var attendances = await _context.Attendances
+        var checkedInUserIds = await _context.Attendances
             .Where(a => a.EventId == eventId)
+            .Select(a => a.UserId)
             .ToListAsync();
 
-        // Ghép 2 danh sách lại với nhau
-        var studentList = registrations.Select(r => new ClubVolunteerManagement.ViewModels.AttendanceStudentViewModel
+        var studentList = registrations.Select(r => new AttendanceStudentViewModel
         {
-            StudentCode = r.User.StudentCode,
-            FullName = r.User.FullName,
-            Email = r.User.Email,
-            IsCheckedIn = attendances.Any(a => a.UserId == r.UserId)
+            StudentCode = r.User.StudentCode ?? "",
+            FullName = r.User.FullName ?? "",
+            Email = r.User.Email ?? "",
+            IsCheckedIn = checkedInUserIds.Contains(r.UserId)
         }).OrderBy(s => s.StudentCode).ToList();
 
-        var viewModel = new ClubVolunteerManagement.ViewModels.EventAttendanceViewModel
+        return new EventAttendanceViewModel
         {
             EventId = eventId,
             EventTitle = eventItem.Title,
@@ -349,12 +458,9 @@ public class CheckInController : Controller
             TotalCheckedIn = studentList.Count(s => s.IsCheckedIn),
             Students = studentList
         };
-
-        return View(viewModel);
     }
 
-
-    // 7. HÀM BẢO MẬT TOKEN
+    // 8. HÀM BẢO MẬT TOKEN
     private static string HashToken(string token)
     {
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));

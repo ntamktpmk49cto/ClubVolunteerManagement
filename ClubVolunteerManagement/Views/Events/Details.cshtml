@@ -17,14 +17,8 @@
         Model.MyRegistrationStatus == RegistrationStatus.Confirmed ||
         Model.MyRegistrationStatus == RegistrationStatus.Waitlisted;
 
-
-    // Kiểm tra quyền Admin và Quản lý
-    bool isAdmin = User.IsInRole("Admin");
-    bool isManager = User.IsInRole("ClubManager");
-
     // Kiểm tra sự kiện đã đủ chỗ chưa
     bool isFull = Model.ConfirmedCount >= e.Capacity;
-
 }
 
 <div class="container mt-4 mb-5">
@@ -143,6 +137,64 @@
 
             <hr />
 
+            <!-- LỘ TRÌNH & HOẠT ĐỘNG CHI TIẾT -->
+            <div class="event-timeline-card my-4">
+                <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+                    <div class="d-flex align-items-center gap-2">
+                        <span class="timeline-header-bar"></span>
+                        <h5 class="mb-0 fw-bold text-dark">Lộ trình &amp; Hoạt động Chi tiết</h5>
+                    </div>
+
+                    @if (Model.CanManage)
+                    {
+                        <button type="button" class="btn btn-sm btn-outline-primary rounded-pill px-3"
+                                data-bs-toggle="modal" data-bs-target="#addTimelineModal">
+                            + Thêm mốc hoạt động
+                        </button>
+                    }
+                </div>
+
+                @if (e.Timelines != null && e.Timelines.Any())
+                {
+                    <div class="timeline-wrapper">
+                        @foreach (var item in e.Timelines.OrderBy(t => t.SortOrder).ThenBy(t => t.Id))
+                        {
+                            <div class="timeline-item theme-@item.ColorTheme">
+                                <span class="timeline-dot"></span>
+                                <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-baseline gap-1">
+                                    <h6 class="fw-bold text-dark mb-0 fs-5">@item.Title</h6>
+                                    <div class="d-flex align-items-center gap-2">
+                                        <span class="timeline-time">@item.TimeLabel</span>
+                                        @if (Model.CanManage)
+                                        {
+                                            <form asp-controller="Events" asp-action="DeleteTimeline" method="post" class="d-inline m-0"
+                                                  onsubmit="return confirm('Xóa mốc lộ trình này?');">
+                                                @Html.AntiForgeryToken()
+                                                <input type="hidden" name="id" value="@item.Id" />
+                                                <input type="hidden" name="eventId" value="@e.Id" />
+                                                <button type="submit" class="btn btn-link text-danger text-decoration-none p-0 ms-1 fw-bold" title="Xóa mốc này">
+                                                    &times;
+                                                </button>
+                                            </form>
+                                        }
+                                    </div>
+                                </div>
+                                @if (!string.IsNullOrWhiteSpace(item.Description))
+                                {
+                                    <p class="timeline-desc">@item.Description</p>
+                                }
+                            </div>
+                        }
+                    </div>
+                }
+                else
+                {
+                    <p class="text-muted mt-3 mb-0 fst-italic">Chưa có thông tin lộ trình chi tiết cho sự kiện này.</p>
+                }
+            </div>
+
+            <hr />
+
             <!-- CHỨC NĂNG ĐĂNG KÝ SỰ KIỆN -->
             <h5 class="mb-3 fw-bold">Đăng ký tham gia</h5>
 
@@ -220,7 +272,7 @@
             }
 
             <!-- CHỨC NĂNG ĐIỂM DANH QR -->
-            @if (e.Status == EventStatus.Published)
+            @if (e.Status == EventStatus.Published || e.Status == EventStatus.InProgress)
             {
                 <hr />
 
@@ -229,7 +281,7 @@
                 @if (Model.CanManage)
                 {
                     <div class="alert alert-info mb-3">
-                        Admin hoặc Ban chủ nhiệm CLB có quyền mở phiên điểm danh cho sự kiện này.
+                        Admin hoặc Ban chủ nhiệm CLB có quyền mở phiên điểm danh và tạo mã QR cho sự kiện này.
                     </div>
 
                     <form asp-controller="CheckIn" asp-action="CreateSession" method="post">
@@ -248,39 +300,6 @@
                 }
             }
 
-
-            <!-- CHỨC NĂNG ĐIỂM DANH QR -->
-            @if (e.Status == EventStatus.Published || e.Status == EventStatus.InProgress)
-            {
-                <hr />
-
-                <h5 class="mb-3">Quản lý điểm danh</h5>
-
-                @if (isAdmin || isManager)
-                {
-                    <div class="alert alert-info">
-                        Ban quản lý có thể tạo phiên điểm danh và mã QR cho sự kiện này.
-                    </div>
-
-                    <form asp-controller="CheckIn"
-                          asp-action="CreateSession"
-                          method="post">
-
-                        @Html.AntiForgeryToken()
-
-                        <input type="hidden"
-                               name="eventId"
-                               value="@e.Id" />
-
-                        <button type="submit" class="btn btn-success">
-                            <i class="bi bi-qr-code"></i>
-                            Tạo mã QR điểm danh
-                        </button>
-                    </form>
-                }
-            }
-
-
             <hr />
 
             <!-- QUAY LẠI DANH SÁCH -->
@@ -289,4 +308,56 @@
             </a>
         </div>
     </div>
+
+    <!-- MODAL THÊM MỐC LỘ TRÌNH -->
+    @if (Model.CanManage)
+    {
+        <div class="modal fade" id="addTimelineModal" tabindex="-1" aria-hidden="true">
+            <div class="modal-dialog">
+                <div class="modal-content rounded-4">
+                    <form asp-controller="Events" asp-action="AddTimeline" method="post">
+                        @Html.AntiForgeryToken()
+                        <div class="modal-header">
+                            <h5 class="modal-title fw-bold">Thêm mốc lộ trình hoạt động</h5>
+                            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                        </div>
+                        <div class="modal-body">
+                            <input type="hidden" name="EventId" value="@e.Id" />
+
+                            <div class="mb-3">
+                                <label class="form-label fw-semibold">Tiêu đề hoạt động *</label>
+                                <input type="text" name="Title" class="form-control" required
+                                       placeholder="VD: Tập huấn Kỹ năng & Phổ biến Hậu cần" />
+                            </div>
+
+                            <div class="mb-3">
+                                <label class="form-label fw-semibold">Mốc thời gian *</label>
+                                <input type="text" name="TimeLabel" class="form-control" required
+                                       placeholder="VD: 12/07/2025 • 14:00 - 17:30" />
+                            </div>
+
+                            <div class="mb-3">
+                                <label class="form-label fw-semibold">Màu điểm nhấn</label>
+                                <select name="ColorTheme" class="form-select">
+                                    <option value="blue">Xanh dương (Chuẩn bị / Triển khai)</option>
+                                    <option value="green">Xanh lá (Xuất quân / Di chuyển)</option>
+                                    <option value="amber">Nâu vàng (Tổng kết / Gala)</option>
+                                </select>
+                            </div>
+
+                            <div class="mb-3">
+                                <label class="form-label fw-semibold">Mô tả chi tiết</label>
+                                <textarea name="Description" class="form-control" rows="3"
+                                          placeholder="Nhập địa điểm tập trung, nội dung công việc..."></textarea>
+                            </div>
+                        </div>
+                        <div class="modal-footer">
+                            <button type="button" class="btn btn-light" data-bs-dismiss="modal">Hủy</button>
+                            <button type="submit" class="btn btn-primary">Lưu lộ trình</button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        </div>
+    }
 </div>

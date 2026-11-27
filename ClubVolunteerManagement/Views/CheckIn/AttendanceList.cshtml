@@ -2,65 +2,111 @@
 
 @{
     ViewData["Title"] = "Danh sách điểm danh";
+    string currentStatus = ViewBag.CurrentStatus as string ?? "all";
+    string currentSearch = ViewBag.CurrentSearch as string ?? "";
+    int totalUnchecked = Model.TotalRegistered - Model.TotalCheckedIn;
 }
 
-<div class="container mt-5">
-    <div class="card shadow-sm">
-        <div class="card-header bg-primary text-white d-flex justify-content-between align-items-center">
-            <h4 class="mb-0">Danh sách điểm danh: @Model.EventTitle</h4>
-            <a asp-action="ViewQr" asp-controller="CheckIn" asp-route-eventId="@Model.EventId" class="btn btn-light btn-sm">Quay lại QR</a>
+<div class="container py-4">
+    <div class="card shadow-sm border-0">
+        <!-- Thanh tiêu đề + nút Xuất Excel + Quay lại QR -->
+        <div class="card-header bg-primary text-white d-flex flex-wrap justify-content-between align-items-center gap-2 py-3">
+            <h5 class="mb-0 fw-bold">Danh sách điểm danh: @Model.EventTitle</h5>
+            <div class="d-flex gap-2">
+                <a asp-action="ExportAttendanceExcel"
+                   asp-route-eventId="@Model.EventId"
+                   asp-route-status="@currentStatus"
+                   asp-route-searchString="@currentSearch"
+                   class="btn btn-success btn-sm fw-semibold">
+                    <i class="bi bi-file-earmark-excel"></i> Xuất Excel
+                </a>
+                <a asp-action="ViewQr"
+                   asp-route-eventId="@Model.EventId"
+                   class="btn btn-light btn-sm fw-semibold">
+                    Quay lại QR
+                </a>
+            </div>
         </div>
 
         <div class="card-body">
-            <!-- Khu vực thống kê -->
-            <div class="alert alert-info d-flex justify-content-between">
-                <span><strong>Tổng sinh viên đăng ký:</strong> @Model.TotalRegistered</span>
-                <span><strong>Đã điểm danh:</strong> <span class="text-success fw-bold">@Model.TotalCheckedIn</span></span>
-                <span><strong>Chưa điểm danh:</strong> <span class="text-danger fw-bold">@(Model.TotalRegistered - Model.TotalCheckedIn)</span></span>
+            <!-- Thanh thống kê tổng quan -->
+            <div class="alert alert-info d-flex flex-wrap justify-content-between align-items-center fw-semibold mb-3">
+                <span>Tổng sinh viên đăng ký: <strong class="text-primary">@Model.TotalRegistered</strong></span>
+                <span>Đã điểm danh: <strong class="text-success">@Model.TotalCheckedIn</strong></span>
+                <span>Chưa điểm danh: <strong class="text-danger">@totalUnchecked</strong></span>
             </div>
 
-            <!-- Bảng danh sách -->
-            <div class="table-responsive mt-3">
-                <table class="table table-bordered table-hover align-middle text-center">
-                    <thead class="table-light">
+            <!-- Thanh lọc & tìm kiếm -->
+            <form method="get" asp-action="AttendanceList" class="row g-2 mb-3">
+                <input type="hidden" name="eventId" value="@Model.EventId" />
+
+                <div class="col-md-5">
+                    <input type="text"
+                           name="searchString"
+                           value="@currentSearch"
+                           class="form-control"
+                           placeholder="Tìm theo Mã số SV, Họ và tên hoặc Gmail..." />
+                </div>
+
+                <div class="col-md-3">
+                    <select name="status" class="form-select">
+                        <option value="all" selected="@(currentStatus == "all")">-- Tất cả trạng thái --</option>
+                        <option value="checked" selected="@(currentStatus == "checked")">Đã điểm danh</option>
+                        <option value="unchecked" selected="@(currentStatus == "unchecked")">Chưa điểm danh</option>
+                    </select>
+                </div>
+
+                <div class="col-md-4 d-flex gap-2">
+                    <button type="submit" class="btn btn-primary">Lọc</button>
+                    <a asp-action="AttendanceList"
+                       asp-route-eventId="@Model.EventId"
+                       class="btn btn-outline-secondary">Đặt lại</a>
+                </div>
+            </form>
+
+            <!-- Bảng danh sách điểm danh -->
+            <div class="table-responsive">
+                <table class="table table-bordered table-hover align-middle mb-0">
+                    <thead class="table-light text-center">
                         <tr>
-                            <th>STT</th>
-                            <th>Mã số SV</th>
-                            <th class="text-start">Họ và tên</th>
-                            <th class="text-start">Gmail</th>
-                            <th>Trạng thái</th>
+                            <th style="width: 70px;">STT</th>
+                            <th style="width: 150px;">Mã số SV</th>
+                            <th>Họ và tên</th>
+                            <th>Gmail</th>
+                            <th style="width: 170px;">Trạng thái</th>
                         </tr>
                     </thead>
                     <tbody>
-                        @{
-                            int stt = 1;
-                        }
-                        @if (Model.Students.Any())
+                        @if (Model.Students != null && Model.Students.Any())
                         {
-                            foreach (var student in Model.Students)
+                            int stt = 1;
+                            foreach (var item in Model.Students)
                             {
                                 <tr>
-                                    <td>@(stt++)</td>
-                                    <td class="fw-bold">@student.StudentCode</td>
-                                    <td class="text-start">@student.FullName</td>
-                                    <td class="text-start">@student.Email</td>
-                                    <td>
-                                        @if (student.IsCheckedIn)
+                                    <td class="text-center">@stt</td>
+                                    <td class="text-center fw-bold">@item.StudentCode</td>
+                                    <td>@item.FullName</td>
+                                    <td>@item.Email</td>
+                                    <td class="text-center">
+                                        @if (item.IsCheckedIn)
                                         {
                                             <span class="badge bg-success rounded-pill px-3 py-2">Đã điểm danh</span>
                                         }
                                         else
                                         {
-                                            <span class="badge bg-secondary rounded-pill px-3 py-2">Chưa điểm danh</span>
+                                            <span class="badge bg-danger rounded-pill px-3 py-2">Chưa điểm danh</span>
                                         }
                                     </td>
                                 </tr>
+                                stt++;
                             }
                         }
                         else
                         {
                             <tr>
-                                <td colspan="5" class="text-muted py-4">Chưa có sinh viên nào đăng ký tham gia sự kiện này.</td>
+                                <td colspan="5" class="text-center text-muted py-4">
+                                    Không tìm thấy sinh viên nào phù hợp với điều kiện lọc.
+                                </td>
                             </tr>
                         }
                     </tbody>

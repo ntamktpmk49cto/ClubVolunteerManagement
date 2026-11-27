@@ -1,7 +1,7 @@
-﻿
-using ClubVolunteerManagement.Data;
+﻿using ClubVolunteerManagement.Data;
 using ClubVolunteerManagement.Models;
 using ClubVolunteerManagement.ViewModels;
+using DocumentFormat.OpenXml.InkML;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
@@ -14,7 +14,6 @@ public class EventsController : Controller
 {
     private readonly ApplicationDbContext _db;
     private readonly UserManager<ApplicationUser> _users;
-   
 
     public EventsController(
         ApplicationDbContext db,
@@ -90,7 +89,6 @@ public class EventsController : Controller
         return utc.AddHours(7);
     }
 
-
     private void ValidateEvent(EventFormViewModel model)
     {
         // Thời gian hiện tại tại Việt Nam.
@@ -144,12 +142,14 @@ public class EventsController : Controller
                 "Hoạt động tình nguyện phải có số giờ lớn hơn 0.");
         }
     }
+
     // GET: /Events/Calendar
     [AllowAnonymous]
     public IActionResult Calendar()
     {
         return View();
     }
+
     // GET: /Events/CalendarEvents
     [AllowAnonymous]
     public async Task<IActionResult> CalendarEvents()
@@ -169,25 +169,24 @@ public class EventsController : Controller
                 managedIds.Contains(x.ClubId) ||
                 x.Status == EventStatus.Published ||
                 x.Status == EventStatus.InProgress ||
-                x.Status == EventStatus.Completed)
+                x.Status == EventStatus.Completed ||
+                x.Status == EventStatus.Cancelled)
             .ToListAsync();
 
         var result = events.Select(x => new
         {
             id = x.Id,
-            title = x.Title,
-            start = DateTime.SpecifyKind(
-            x.StartAtUtc, DateTimeKind.Utc),
-
-            end = DateTime.SpecifyKind(
-            x.EndAtUtc, DateTimeKind.Utc),
+            title = x.Status == EventStatus.Cancelled ? $"[ĐÃ HỦY] {x.Title}" : x.Title,
+            start = DateTime.SpecifyKind(x.StartAtUtc, DateTimeKind.Utc),
+            end = DateTime.SpecifyKind(x.EndAtUtc, DateTimeKind.Utc),
             url = Url.Action(nameof(Details), new { id = x.Id }),
             extendedProps = new
             {
                 clubName = x.Club.Name,
                 location = x.Location,
                 type = x.Type.ToString(),
-                status = x.Status.ToString()
+                status = x.Status.ToString(),
+                isCancelled = x.Status == EventStatus.Cancelled
             }
         });
 
@@ -231,6 +230,7 @@ public class EventsController : Controller
     {
         var eventItem = await _db.Events
             .Include(x => x.Club)
+            .Include(x => x.Timelines.OrderBy(t => t.SortOrder).ThenBy(t => t.Id))
             .AsNoTracking()
             .FirstOrDefaultAsync(x => x.Id == id);
 
@@ -330,7 +330,6 @@ public class EventsController : Controller
         return RedirectToAction(nameof(Index));
     }
 
-
     // GET: /Events/Edit/5
     [Authorize]
     public async Task<IActionResult> Edit(int id)
@@ -375,16 +374,9 @@ public class EventsController : Controller
             Description = e.Description,
             Location = e.Location,
             Type = e.Type,
-
-            StartAtLocal =
-                ToVietnamTime(e.StartAtUtc),
-
-            EndAtLocal =
-                ToVietnamTime(e.EndAtUtc),
-
-            RegistrationDeadlineLocal =
-                ToVietnamTime(e.RegistrationDeadlineUtc),
-
+            StartAtLocal = ToVietnamTime(e.StartAtUtc),
+            EndAtLocal = ToVietnamTime(e.EndAtUtc),
+            RegistrationDeadlineLocal = ToVietnamTime(e.RegistrationDeadlineUtc),
             Capacity = e.Capacity,
             VolunteerHours = e.VolunteerHours
         };
@@ -394,7 +386,6 @@ public class EventsController : Controller
         return View(model);
     }
 
-
     // POST: /Events/Edit/5
     [Authorize]
     [HttpPost]
@@ -402,13 +393,10 @@ public class EventsController : Controller
     public async Task<IActionResult> Edit(
         int id, EventFormViewModel model)
     {
-        // Dùng transaction để việc kiểm tra số chỗ
-        // không xung đột với sinh viên đăng ký đồng thời.
         await using var transaction =
             await _db.Database.BeginTransactionAsync(
                 System.Data.IsolationLevel.Serializable);
 
-        // Khóa bản ghi sự kiện trong lúc cập nhật.
         var e = await _db.Events
             .FromSqlInterpolated(
                 $"SELECT * FROM dbo.Events WITH (UPDLOCK, HOLDLOCK) WHERE Id = {id}")
@@ -417,11 +405,9 @@ public class EventsController : Controller
         if (e == null)
             return NotFound();
 
-        // Kiểm tra quyền người chỉnh sửa.
         if (!await CanManageAsync(e.ClubId))
             return Forbid();
 
-        // Chỉ cho sửa Draft hoặc Published.
         if (e.Status != EventStatus.Draft &&
             e.Status != EventStatus.Published)
         {
@@ -431,7 +417,6 @@ public class EventsController : Controller
             return RedirectToAction(nameof(Index));
         }
 
-        // Không cho sửa sự kiện đã bắt đầu.
         if (e.StartAtUtc <= DateTime.UtcNow)
         {
             TempData["Error"] =
@@ -440,21 +425,17 @@ public class EventsController : Controller
             return RedirectToAction(nameof(Index));
         }
 
-        // Không cho thay đổi CLB tổ chức.
         model.Id = id;
         model.ClubId = e.ClubId;
         ModelState.Remove(nameof(model.ClubId));
 
-        // Kiểm tra ngày giờ.
         ValidateEvent(model);
 
-        // Đếm số sinh viên đã đăng ký thành công.
         int confirmedCount =
             await _db.EventRegistrations.CountAsync(x =>
                 x.EventId == id &&
                 x.Status == RegistrationStatus.Confirmed);
 
-        // Không được giảm sức chứa dưới số đã đăng ký.
         if (model.Capacity < confirmedCount)
         {
             ModelState.AddModelError(
@@ -463,8 +444,6 @@ public class EventsController : Controller
                 $"Số lượng tối đa không được nhỏ hơn {confirmedCount}.");
         }
 
-        // Không cho đổi loại sự kiện đã công bố
-        // nếu đã có sinh viên đăng ký.
         if (e.Status == EventStatus.Published &&
             confirmedCount > 0 &&
             model.Type != e.Type)
@@ -480,31 +459,18 @@ public class EventsController : Controller
             return View(model);
         }
 
-        // Cập nhật thông tin sự kiện.
         e.Title = model.Title.Trim();
         e.Description = model.Description;
         e.Location = model.Location.Trim();
         e.Type = model.Type;
-
-        // Chuyển thời gian Việt Nam về UTC.
-        e.StartAtUtc =
-            ToUtc(model.StartAtLocal);
-
-        e.EndAtUtc =
-            ToUtc(model.EndAtLocal);
-
-        e.RegistrationDeadlineUtc =
-            ToUtc(model.RegistrationDeadlineLocal);
-
+        e.StartAtUtc = ToUtc(model.StartAtLocal);
+        e.EndAtUtc = ToUtc(model.EndAtLocal);
+        e.RegistrationDeadlineUtc = ToUtc(model.RegistrationDeadlineLocal);
         e.Capacity = model.Capacity;
-
         e.VolunteerHours =
             model.Type == EventType.Volunteer
                 ? model.VolunteerHours
                 : 0;
-
-        // Không đổi trạng thái:
-        // Draft vẫn Draft, Published vẫn Published.
 
         await _db.SaveChangesAsync();
         await transaction.CommitAsync();
@@ -514,7 +480,6 @@ public class EventsController : Controller
 
         return RedirectToAction(nameof(Index));
     }
-
 
     // Gửi bản nháp chờ Admin duyệt.
     [Authorize]
@@ -582,12 +547,9 @@ public class EventsController : Controller
         if (e == null)
             return NotFound();
 
-        // Chỉ Admin hoặc Ban chủ nhiệm CLB có quyền.
         if (!await CanManageAsync(e.ClubId))
             return Forbid();
 
-        // Chỉ được hủy sự kiện đã công bố,
-        // chưa bắt đầu diễn ra.
         if (e.Status != EventStatus.Published ||
             e.StartAtUtc <= DateTime.UtcNow)
         {
@@ -597,10 +559,8 @@ public class EventsController : Controller
             return RedirectToAction(nameof(Index));
         }
 
-        // Chuyển sự kiện sang trạng thái đã hủy.
         e.Status = EventStatus.Cancelled;
 
-        // Hủy các đăng ký còn hiệu lực.
         foreach (var registration in e.Registrations)
         {
             registration.Status = RegistrationStatus.Cancelled;
@@ -612,46 +572,61 @@ public class EventsController : Controller
             "Đã hủy sự kiện thành công!";
 
         return RedirectToAction(nameof(Index));
+    }
 
+    // POST: /Events/AddTimeline
+    [Authorize]
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> AddTimeline(EventTimeline model)
+    {
+        var e = await _db.Events.FindAsync(model.EventId);
+        if (e == null)
+            return NotFound();
+
+        if (!await CanManageAsync(e.ClubId))
+            return Forbid();
+
+        if (!ModelState.IsValid)
         {
-            var clubs = User.Identity?.IsAuthenticated == true
-                ? await GetManagedClubsAsync()
-                : new List<Club>();
-
-            var managedIds = clubs.Select(x => x.Id).ToHashSet();
-            bool isAdmin = User.IsInRole("Admin");
-
-            var events = await _db.Events
-                .Include(x => x.Club)
-                .AsNoTracking()
-                .Where(x =>
-                    isAdmin ||
-                    managedIds.Contains(x.ClubId) ||
-                    x.Status == EventStatus.Published ||
-                    x.Status == EventStatus.InProgress ||
-                    x.Status == EventStatus.Completed ||
-                    x.Status == EventStatus.Cancelled) // Bổ sung EventStatus.Cancelled để lấy cả sự kiện đã hủy
-                .ToListAsync();
-
-            var result = events.Select(x => new
-            {
-                id = x.Id,
-                // Tự động thêm tiền tố [ĐÃ HỦY] nếu sự kiện bị hủy
-                title = x.Status == EventStatus.Cancelled ? $"[ĐÃ HỦY] {x.Title}" : x.Title,
-                start = DateTime.SpecifyKind(x.StartAtUtc, DateTimeKind.Utc),
-                end = DateTime.SpecifyKind(x.EndAtUtc, DateTimeKind.Utc),
-                url = Url.Action(nameof(Details), new { id = x.Id }),
-                extendedProps = new
-                {
-                    clubName = x.Club.Name,
-                    location = x.Location,
-                    type = x.Type.ToString(),
-                    status = x.Status.ToString(),
-                    isCancelled = x.Status == EventStatus.Cancelled // Đánh dấu true/false cho Frontend
-                }
-            });
-
-            return Json(result);
+            TempData["Error"] = "Vui lòng nhập đầy đủ tiêu đề và mốc thời gian.";
+            return RedirectToAction(nameof(Details), new { id = model.EventId });
         }
+
+        int maxOrder = await _db.EventTimelines
+            .Where(t => t.EventId == model.EventId)
+            .Select(t => (int?)t.SortOrder)
+            .MaxAsync() ?? 0;
+
+        model.SortOrder = maxOrder + 1;
+        _db.EventTimelines.Add(model);
+        await _db.SaveChangesAsync();
+
+        TempData["Success"] = "Đã thêm mốc lộ trình hoạt động!";
+        return RedirectToAction(nameof(Details), new { id = model.EventId });
+    }
+
+    // POST: /Events/DeleteTimeline
+    [Authorize]
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> DeleteTimeline(int id, int eventId)
+    {
+        var e = await _db.Events.FindAsync(eventId);
+        if (e == null)
+            return NotFound();
+
+        if (!await CanManageAsync(e.ClubId))
+            return Forbid();
+
+        var item = await _db.EventTimelines.FindAsync(id);
+        if (item != null && item.EventId == eventId)
+        {
+            _db.EventTimelines.Remove(item);
+            await _db.SaveChangesAsync();
+            TempData["Success"] = "Đã xóa mốc lộ trình!";
+        }
+
+        return RedirectToAction(nameof(Details), new { id = eventId });
     }
 }

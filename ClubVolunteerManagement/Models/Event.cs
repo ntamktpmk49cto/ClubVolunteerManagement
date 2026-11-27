@@ -34,6 +34,8 @@ public class Event
     { get; set; }
 
     public int Capacity { get; set; }
+    // Thêm vào class Event
+    public int? MaxParticipants { get; set; }
 
     public decimal VolunteerHours { get; set; }
 
@@ -45,4 +47,6 @@ public class Event
 
     public ICollection<CheckInSession> CheckInSessions
     { get; set; } = new List<CheckInSession>();
+
+    public ICollection<EventTimeline> Timelines { get; set; } = new List<EventTimeline>();
 }
